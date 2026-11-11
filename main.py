@@ -1,78 +1,64 @@
 import time
-import RPi.GPIO as GPIO
 import serial
-import joblib
+from gpiozero import OutputDevice
 
-# 내가 만든 모듈 파일에서 함수 가져오기
-from sensors import read_sensors
+# 이전에 만든 모듈들 불러오기
+from sensor import read_sensors
 from preprocessing import extract_features
-from model import predict_occupancy
+from model import load_model, predict_occupancy
 
-def main():
-    # 1초 주기로 센서 읽고 -> 전처리하고 -> AI로 판단하고 -> 제어하는 메인 루프
-    pass
+# 릴레이 모듈 제어 핀 (배선도 기준 GPIO 23)
+RELAY_PIN = 23
+relay = OutputDevice(RELAY_PIN, initial_value=False)
 
-if __name__ == "__main__":
-    main()
-
-# ==========================================
-# [파트 4] 제어 및 메인 루프 모듈
-# ==========================================
-def control_relay(is_occupied, relay_pin=22):
-    """
-    AI 판단 결과에 따라 릴레이 모듈을 구동하여 외부 기기(조명 등)를 제어합니다.
-    """
+def control_relay(is_occupied):
+    """판단 결과에 따라 릴레이(조명)를 제어합니다."""
     if is_occupied == 1:
-        GPIO.output(relay_pin, GPIO.HIGH)
-        print("[제어] 사람 감지 -> 💡 조명 ON")
+        relay.on()
+        print("  └─ [제어] 💡 조명 ON")
     else:
-        GPIO.output(relay_pin, GPIO.LOW)
-        print("[제어] 빈 방 -> 🌑 조명 OFF")
+        relay.off()
+        print("  └─ [제어] 🌑 조명 OFF")
 
 def main():
-    # 초기 설정
-    GPIO.setmode(GPIO.BCM)
-    GPIO.setwarnings(False)
-    GPIO.setup(17, GPIO.IN)                 # PIR 핀
-    GPIO.setup(22, GPIO.OUT, initial=GPIO.LOW) # 릴레이 핀
+    print("🚀 지능형 융합 센서 재실 감지 시스템 가동")
     
-    # AI 모델 로드
-    try:
-        ai_model = joblib.load('ai_model.pkl')
-        print("AI 모델 로드 완료.")
-    except Exception as e:
-        print(f"AI 모델 로드 실패: {e}")
-        return
+    ai_model = load_model('ai_model.pkl')
+    if ai_model is None:
+        print("❌ [경고] 'ai_model.pkl' 파일이 없습니다. 비상 모드(PIR)로 구동됩니다.")
 
-    # 레이더 시리얼 포트 연결
     try:
-        radar_serial = serial.Serial('/dev/serial0', 256000, timeout=1)
-    except:
+        radar_serial = serial.Serial('/dev/ttyAMA0', 256000, timeout=1)
+    except Exception as e:
+        print(f"❌ [오류] 레이더 연결 실패: {e}")
         radar_serial = None
 
-    print("🚀 실시간 재실 감지 메인 루프 시작")
+    print("\n🔄 실시간 제어 루프 돌입 (종료: Ctrl+C)\n")
+    
+    loop_count = 0
     try:
         while True:
-            # 1. 센서 데이터 수신 파트
-            pir, motion, still = read_sensors(radar_serial)
+            loop_count += 1
             
-            # 2. 데이터 전처리 파트
+            # 1. 수신
+            pir, motion, still, _, _ = read_sensors(radar_serial)
+            # 2. 전처리
             features = extract_features(pir, motion, still)
-            
-            # 3. AI 추론(판단) 파트
+            # 3. 인공지능 추론
             is_occupied = predict_occupancy(ai_model, features)
             
-            # 4. 제어 파트
+            # 4. 제어
+            status_text = "💡 사람(1)" if is_occupied == 1 else "🌑 빈 방(0)"
+            print(f"[{loop_count}회] 특징:{[round(f,1) for f in features]} ➔ AI 판단: {status_text}")
             control_relay(is_occupied)
             
-            time.sleep(1) # 1초 주기 반복
+            time.sleep(0.2)
             
     except KeyboardInterrupt:
-        print("\n시스템 종료 중...")
+        print("\n🛑 시스템 종료.")
     finally:
-        GPIO.cleanup()
-        if radar_serial and radar_serial.is_open:
-            radar_serial.close()
+        relay.off()
+        if radar_serial: radar_serial.close()
 
 if __name__ == "__main__":
     main()
