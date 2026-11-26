@@ -12,7 +12,7 @@ if not os.path.exists(dataset_filename):
     print(f"❌ [오류] '{dataset_filename}' 파일이 없습니다.")
     exit()
 
-df = pd.read_csv(dataset_filename)
+df = pd.read_csv(dataset_filename, on_bad_lines='skip')
 X = df[["pir", "motion_mean", "motion_std", "still_mean", "still_std"]]
 y = df["label"]
 
